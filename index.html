@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Route Optimizer</title>
+<style>
+body{font-family:system-ui;margin:0;background:#f5f5f7;color:#111}
+main{max-width:760px;margin:auto;padding:24px}
+.card{background:white;border:1px solid #ddd;border-radius:16px;padding:18px;margin-bottom:16px}
+label{display:block;margin:12px 0 6px;font-weight:600}
+input,button{font:inherit}
+input[type=text],input[type=number]{width:100%;box-sizing:border-box;padding:12px;border:1px solid #bbb;border-radius:10px}
+button{width:100%;padding:14px;border:0;border-radius:12px;background:#111;color:white;font-weight:700;margin-top:16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.metric{padding:14px;border-radius:12px;background:#f2f2f2}
+.big{font-size:1.4rem;font-weight:700}
+.muted{color:#666;font-size:.92rem}
+#result{display:none}
+@media(max-width:600px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Route Optimizer</h1>
+<p class="muted">Compromis coût total ↔ temps de trajet.</p>
+
+<div class="card">
+<label for="origin">Départ</label>
+<input id="origin" type="text" value="Courlaoux, France">
+<label for="destination">Destination</label>
+<input id="destination" type="text" value="Seignosse, France">
+<div class="grid">
+<div>
+<label for="consumption">Consommation (L/100 km)</label>
+<input id="consumption" type="number" step="0.1" value="7.0">
+</div>
+<div>
+<label for="fuelPrice">Prix carburant (€/L)</label>
+<input id="fuelPrice" type="number" step="0.01" value="1.80">
+</div>
+</div>
+<button id="calculate">Calculer les compromis</button>
+<p id="status" class="muted"></p>
+</div>
+
+<div id="result" class="card">
+<div class="grid">
+<div class="metric"><div class="muted">Moins cher</div><div id="cheap" class="big"></div></div>
+<div class="metric"><div class="muted">Plus rapide</div><div id="fast" class="big"></div></div>
+</div>
+<label for="tradeoff">💰 Moins cher ↔ Plus rapide ⏱️</label>
+<input id="tradeoff" type="range" min="0" max="0" value="0" style="width:100%">
+<div id="selected" style="margin-top:18px"></div>
+</div>
+</main>
+
+<script>
+let frontier = [];
+function formatTime(seconds){
+  const m=Math.round(seconds/60), h=Math.floor(m/60);
+  return `${h} h ${String(m%60).padStart(2,'0')}`;
+}
+function renderSelected(){
+  if(!frontier.length)return;
+  const idx=Number(document.getElementById('tradeoff').value);
+  const r=frontier[idx];
+  const fastest=frontier.reduce((a,b)=>a.duration_s<b.duration_s?a:b);
+  const extra=Math.round((r.duration_s-fastest.duration_s)/60);
+  const saving=(fastest.total_cost_eur-r.total_cost_eur).toFixed(2);
+  document.getElementById('selected').innerHTML =
+    `<div class="big">${formatTime(r.duration_s)} · ${r.total_cost_eur.toFixed(2)} €</div>
+     <div>Péages : ${r.toll_eur.toFixed(2)} € · Carburant : ${r.fuel_cost_eur.toFixed(2)} €</div>
+     <div>Distance : ${r.distance_km.toFixed(1)} km</div>
+     <div class="muted">Vs plus rapide : +${extra} min · économie ${saving} €</div>`;
+}
+document.getElementById('tradeoff').addEventListener('input',renderSelected);
+document.getElementById('calculate').addEventListener('click',async()=>{
+  const status=document.getElementById('status');
+  status.textContent='Calcul en cours…';
+  document.getElementById('result').style.display='none';
+  try{
+    const res=await fetch('/api/route',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        origin:document.getElementById('origin').value,
+        destination:document.getElementById('destination').value,
+        consumption:Number(document.getElementById('consumption').value),
+        fuelPrice:Number(document.getElementById('fuelPrice').value)
+      })
+    });
+    const data=await res.json();
+    if(!res.ok)throw new Error(data.error||'Erreur serveur');
+    frontier=data.frontier;
+    if(!frontier.length)throw new Error('Aucun itinéraire trouvé');
+    const cheap=frontier.reduce((a,b)=>a.total_cost_eur<b.total_cost_eur?a:b);
+    const fast=frontier.reduce((a,b)=>a.duration_s<b.duration_s?a:b);
+    document.getElementById('cheap').textContent=`${formatTime(cheap.duration_s)} · ${cheap.total_cost_eur.toFixed(2)} €`;
+    document.getElementById('fast').textContent=`${formatTime(fast.duration_s)} · ${fast.total_cost_eur.toFixed(2)} €`;
+    const slider=document.getElementById('tradeoff');
+    slider.max=frontier.length-1;
+    slider.value=Math.floor((frontier.length-1)/2);
+    document.getElementById('result').style.display='block';
+    status.textContent=`${data.candidates} variantes analysées · ${frontier.length} compromis utiles`;
+    renderSelected();
+  }catch(e){status.textContent=e.message;}
+});
+</script>
+</body>
+</html>
